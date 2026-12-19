@@ -154,6 +154,7 @@
 - 区切り（プルリクエストの前など）には、本番と同じく「ビルドしたファイルを Caddy が配り、`/api/` を FastAPI に回す」形でも確かめる。
 - Cookie の Secure（HTTPS のときだけ送る）は開発中も外さない。ブラウザは `localhost` を安全な場所として扱うので、`http://localhost` でも動く。
 - FastAPI と worker は開発中も Docker のコンテナで動かす。`backend/` をコンテナにつなぎ（バインドマウント）、FastAPI は `--reload` で起動して、保存したらすぐ反映させる。
+  - worker は uvicorn を使わず `--reload` がないので、Docker Compose の watch（`action: restart`）で `backend/app` を見張り、変わったらコンテナを起動し直す。見張るのは `docker compose up --watch` で起動している間だけ。
 - 開発中だけの設定（フォルダをつなぐ・`--reload`・8000 番を `127.0.0.1` に開ける）は `compose.override.yml` に分け、本番と共通の形は `docker-compose.yml` に置く。本番は `docker-compose.yml` だけで起動する。
 - 本番ではコンテナの中を書き換えず、イメージを作り直して入れ替える。
 - Node.js は開発とビルドのときだけ使う。本番用の Caddy のコンテナは、Docker のマルチステージビルドで「Node.js でビルドし、できたファイルだけを移す」形にし、Node.js を入れない。

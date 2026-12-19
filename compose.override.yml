@@ -14,3 +14,10 @@ services:
         "8000",
         "--reload",
       ]
+  worker:
+    volumes:
+      - ./backend/app:/app/app
+    develop:
+      watch:
+        - action: restart
+          path: ./backend/app
