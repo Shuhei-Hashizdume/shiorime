@@ -224,6 +224,7 @@ backend/
   - 開発中だけ使う部品は `uv add --dev` で入れ、本番のイメージには `--no-dev` で入れない。
   - Python の部品は、`pyproject.toml` の `[tool.uv]` に `exclude-newer = "7 days"` を書き、出てから7日たっていない版を自動で避ける（「出たばかりの版にはすぐ上げない」を道具で守るため。乗っ取られた版はたいてい数日で見つかって消されるので、それより少し長く待つ）。弱点を直した急ぎの版は、部品ごとに `exclude-newer-package` で例外にする。
 - npm の部品を入れるときの自動の命令（ライフサイクルスクリプト）を止める（`ignore-scripts=true`）。
+- npm も、出てから7日たっていない版を避ける（`frontend/.npmrc` の `min-release-age=7`）。Python の `exclude-newer` と同じ理由。
 - 部品を増やしすぎない。出たばかりの版にはすぐ上げない。
 - GitHub の Dependabot で、弱点のある部品を知らせてもらう。
 
