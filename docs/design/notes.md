@@ -139,7 +139,7 @@
 
 - Docker Compose で Caddy ＋ FastAPI ＋ 片付け（worker）＋ PostgreSQL の4コンテナ構成（片付けのコンテナは api.md 2-8 で追加）。ローカルでも本番と同じ構成で開発し、完成後に EC2 へデプロイする。
 - 起動のときだけ動く使い切りのコンテナ `migrate` を足す。api と同じイメージで `alembic upgrade head` を動かし、終わったら止まる。常に動くのは4つのコンテナのまま。
-  - 起動の順番：db の準備ができる（ヘルスチェック）→ migrate がマイグレーションを当てる → 成功したら api と worker が起動する。失敗したら api と worker は起動しない。
+  - 起動の順番：db の準備ができる（ヘルスチェック）→ migrate がマイグレーションを当てる → 成功したら api と worker が起動する（caddy は api のあと）。失敗したら api と worker は起動しない。
   - 理由：テーブルの形を変えるのを migrate の1か所だけにするため。api の起動に入れると、同じイメージの worker も動かして同時に当てようとしたり、開発中に api の命令を `--reload` に差し替えたときに書き忘れたりするため。FastAPI を2つ以上に増やしても、当てるのは1回だけで済む。
 - Caddy をリバースプロキシにし、画面とAPIを同じドメインから配信する（例：`/` は画面、`/api` は FastAPI）。
 - 独自ドメインを取得し、Caddy の自動 HTTPS を使う。
@@ -154,9 +154,25 @@
 - 区切り（プルリクエストの前など）には、本番と同じく「ビルドしたファイルを Caddy が配り、`/api/` を FastAPI に回す」形でも確かめる。
 - Cookie の Secure（HTTPS のときだけ送る）は開発中も外さない。ブラウザは `localhost` を安全な場所として扱うので、`http://localhost` でも動く。
 - FastAPI と worker は開発中も Docker のコンテナで動かす。`backend/` をコンテナにつなぎ（バインドマウント）、FastAPI は `--reload` で起動して、保存したらすぐ反映させる。
-- 開発中だけの設定（フォルダをつなぐ・`--reload`・8000 番を `127.0.0.1` に開ける）は `compose.override.yml` に分け、本番と共通の形は `docker-compose.yml` に置く。本番は `docker-compose.yml` だけで起動する。
+  - worker は uvicorn を使わず `--reload` がないので、Docker Compose の watch（`action: restart`）で `backend/app` を見張り、変わったらコンテナを起動し直す。見張るのは `docker compose up --watch` で起動している間だけ。
+- 開発中だけの設定（フォルダをつなぐ・`--reload`・8000 番と 80 番を `127.0.0.1` に開ける）は `compose.override.yml` に分け、本番と共通の形は `docker-compose.yml` に置く。本番は `docker-compose.yml` だけで起動する。
 - 本番ではコンテナの中を書き換えず、イメージを作り直して入れ替える。
 - Node.js は開発とビルドのときだけ使う。本番用の Caddy のコンテナは、Docker のマルチステージビルドで「Node.js でビルドし、できたファイルだけを移す」形にし、Node.js を入れない。
+
+#### Caddy のコンテナ（2026-12-22）
+
+- `caddy/Dockerfile` で作る。1段目（`node`）で `frontend/` をビルドし、2段目（`caddy`）に `Caddyfile` を `/etc/caddy/Caddyfile` へ、`dist/` を `/srv` へ移す。
+  - 1段目は、部品の一覧（`package.json`・`package-lock.json`・`.npmrc`）を先に写して `npm ci` し、そのあとコードを写す。理由：コードを直しても部品の入れ直しを飛ばせる（レイヤーキャッシュ）。`.npmrc` を `npm ci` より前に写すのは、`ignore-scripts=true` を効かせるため。
+- ビルドの範囲（コンテキスト）は `book-app`。`frontend/` と `caddy/` の両方を使うため。
+- `book-app/.dockerignore` は、全部を止めて要るもの（`frontend/`・`caddy/Caddyfile`）だけを通す許可リストにする。`frontend/node_modules/` と `frontend/dist/` は止める。
+  - 理由：止めるものを並べる形だと、あとから足した秘密のファイル（`.env.production` など）を書き忘れたときに、黙って Docker に渡る。許可リストなら、通し忘れてもビルドが失敗して気づける（フェイルセーフ）。
+  - api・worker・migrate は範囲が `./backend` なので、このファイルを読まない。
+- `Caddyfile` では、`/api/*` を `api:8000` へ、`/api` を外さずに回す（FastAPI の URL が `/api/...` のため）。それ以外は `/srv` から配り、ないファイルは `index.html` を返す（`try_files {path} /index.html`）。理由：`/books/123` などを開いたまま再読み込みしても 404 にせず、画面の切り替えを JS に任せるため（SPA のフォールバック）。
+  - そのため、存在しない JS などを頼んでも `index.html` が `200` で返る。
+- 開発中は `compose.override.yml` で `127.0.0.1:80` だけを開ける。本番の `80`・`443` は、独自ドメインを取って `Caddyfile` を HTTPS の形にするときに `docker-compose.yml` へ足す。
+- caddy は `depends_on: api`（`condition: service_started`）にする。API のコンテナより先に頼みを受けないようにするため。
+  - これで守れるのは起動の順番だけで、FastAPI の準備ができるまでの数秒は `502` になりうる。困ったら api にヘルスチェック（`/api/health`）を付けて `service_healthy` にする。
+- 動き続けるコンテナ（api・worker・caddy）は `restart: unless-stopped` にする。止まったら起動し直すが、手入れで自分で止めたときは勝手に動き出さない。migrate は終わったら止まるのが正しいので付けない。
 
 #### フォルダの分け方
 
@@ -223,6 +239,7 @@ backend/
   - 開発中だけ使う部品は `uv add --dev` で入れ、本番のイメージには `--no-dev` で入れない。
   - Python の部品は、`pyproject.toml` の `[tool.uv]` に `exclude-newer = "7 days"` を書き、出てから7日たっていない版を自動で避ける（「出たばかりの版にはすぐ上げない」を道具で守るため。乗っ取られた版はたいてい数日で見つかって消されるので、それより少し長く待つ）。弱点を直した急ぎの版は、部品ごとに `exclude-newer-package` で例外にする。
 - npm の部品を入れるときの自動の命令（ライフサイクルスクリプト）を止める（`ignore-scripts=true`）。
+- npm も、出てから7日たっていない版を避ける（`frontend/.npmrc` の `min-release-age=7`）。Python の `exclude-newer` と同じ理由。
 - 部品を増やしすぎない。出たばかりの版にはすぐ上げない。
 - GitHub の Dependabot で、弱点のある部品を知らせてもらう。
 
