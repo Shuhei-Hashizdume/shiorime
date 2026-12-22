@@ -8,6 +8,7 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    restart: unless-stopped
   worker:
     build: ./backend
     init: true
@@ -20,7 +21,14 @@ services:
       migrate:
         condition: service_completed_successfully
     restart: unless-stopped
-
+  caddy:
+    build:
+      context: .
+      dockerfile: caddy/Dockerfile
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
   migrate:
     build: ./backend
     command: ["alembic", "upgrade", "head"]
